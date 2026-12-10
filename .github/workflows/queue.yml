@@ -1,0 +1,49 @@
+name: GameTalk Social Queue
+
+on:
+  repository_dispatch:
+    types: [make-card, skip-card, mark-posted]
+
+# One run at a time, so two events can never fight over queue.json
+concurrency:
+  group: gametalk-queue
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  work:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Run the worker
+        env:
+          EVENT_TYPE: ${{ github.event.action }}
+          EVENT_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python process.py
+
+      - name: Save queue and cards
+        run: |
+          git config user.name "gametalk-queue"
+          git config user.email "gametalk-queue@users.noreply.github.com"
+          git add queue.json next.json cards
+          if git diff --cached --quiet; then
+            echo "Nothing to commit"
+          else
+            git commit -m "queue: ${{ github.event.action }}"
+            git pull --rebase origin main
+            git push origin HEAD:main
+          fi
